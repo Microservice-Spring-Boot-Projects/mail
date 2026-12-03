@@ -43,7 +43,8 @@ public class SenderController {
             return ResponseEntity.ok(emailService.getMails(msr));
         } catch (MLException e) {
             e.printStackTrace();
-            return ResponseEntity.status(500).body(e.getMessage());
+            int status = e.getHttpStatusCode() >= 400 ? e.getHttpStatusCode() : 500;
+            return ResponseEntity.status(status).body(e.getMessage());
         }
     }
 
