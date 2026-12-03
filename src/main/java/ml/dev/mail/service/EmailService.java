@@ -239,22 +239,39 @@ public class EmailService {
     private List<MediaDTO> getAttachmentFiles(Message msg) {
         List<MediaDTO> attachments = new ArrayList<>();
         try {
-            Multipart multipart = (Multipart) msg.getContent();
-            for (int i = 0; i < multipart.getCount(); i++) {
-                BodyPart bodyPart = multipart.getBodyPart(i);
-                if (!Part.ATTACHMENT.equalsIgnoreCase(bodyPart.getDisposition()) &&
-                        StringUtils.isBlank(bodyPart.getFileName())) {
-                    continue; // dealing with attachments only
-                }
-                InputStream is = bodyPart.getInputStream();
-                byte[] bytes = IOUtils.toByteArray(is);
-                attachments.add(new MediaDTO(bodyPart.getContentType(), bytes, bodyPart.getFileName()));
-                is.close();
-            }
+            collectAttachments(msg, attachments, true);
         } catch (MessagingException | IOException e) {
             logger.log(Level.SEVERE, e.getMessage());
         }
         return attachments;
+    }
+
+    /**
+     * Collects the attachments of all levels: PDFs are often nested (multipart/mixed -> multipart/related ->
+     * application/pdf) or the mail consists of the PDF only. Forwarded mails (message/rfc822) are searched too.
+     */
+    static void collectAttachments(Part part, List<MediaDTO> attachments, boolean root)
+            throws MessagingException, IOException {
+        if (part.isMimeType("multipart/*")) {
+            Multipart multipart = (Multipart) part.getContent();
+            for (int i = 0; i < multipart.getCount(); i++)
+                collectAttachments(multipart.getBodyPart(i), attachments, false);
+            return;
+        }
+        if (part.isMimeType("message/rfc822") && part.getContent() instanceof Part nested) {
+            collectAttachments(nested, attachments, false);
+            return;
+        }
+        boolean attachment = Part.ATTACHMENT.equalsIgnoreCase(part.getDisposition())
+                || StringUtils.isNotBlank(part.getFileName());
+        boolean pdf = part.isMimeType("application/pdf");
+        // the text of the mail itself is no attachment
+        if (!attachment && !pdf || root && !pdf)
+            return;
+        String name = StringUtils.isNotBlank(part.getFileName()) ? part.getFileName() : "attachment.pdf";
+        try (InputStream is = part.getInputStream()) {
+            attachments.add(new MediaDTO(part.getContentType(), IOUtils.toByteArray(is), name));
+        }
     }
 
 }
