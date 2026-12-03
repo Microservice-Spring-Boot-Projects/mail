@@ -36,11 +36,13 @@ import io.micrometer.common.util.StringUtils;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Calendar;
+import java.util.Date;
 import java.util.List;
-import java.util.Locale;
 import java.util.Properties;
 import java.util.logging.Level;
 import java.util.logging.Logger;
@@ -60,13 +62,8 @@ public class EmailService {
         try {
             Folder inbox = store.getFolder("inbox");
             inbox.open(Folder.READ_ONLY);
-            Calendar cal = Calendar.getInstance(Locale.GERMAN);
-            cal.set(Calendar.HOUR_OF_DAY, 0);
-            cal.set(Calendar.MINUTE, 0);
-            cal.set(Calendar.SECOND, 0);
-            cal.add(Calendar.DAY_OF_MONTH, -1);
             List<SearchTerm> lSearchTerms = new ArrayList<>();
-            lSearchTerms.add(new ReceivedDateTerm(ComparisonTerm.GT, cal.getTime()));
+            lSearchTerms.add(receivedDateTerm(msr.getReceivedOn()));
             if (msr.getFromSearchTerm() != null && !msr.getFromSearchTerm().isEmpty())
                 lSearchTerms.add(new FromStringTerm(msr.getFromSearchTerm()));
             if (msr.getSubjectSearchTerm() != null && !msr.getSubjectSearchTerm().isEmpty())
@@ -77,6 +74,24 @@ public class EmailService {
             return Arrays.asList(messages).stream().map(this::mapperDTO).toList();
         } catch (MessagingException e) {
             throw new MLException(ExceptionCodes.MAIL_SERVER_FAILED, e);
+        }
+    }
+
+    /**
+     * Without a day all mails received since today, otherwise exactly the mails of that day (IMAP compares
+     * only the date, in the time zone of the server).
+     */
+    static ReceivedDateTerm receivedDateTerm(String receivedOn) throws MLException {
+        if (receivedOn == null || receivedOn.isBlank()) {
+            Date yesterday = Date.from(LocalDate.now().minusDays(1).atStartOfDay(ZoneId.systemDefault()).toInstant());
+            return new ReceivedDateTerm(ComparisonTerm.GT, yesterday);
+        }
+        try {
+            LocalDate day = LocalDate.parse(receivedOn.trim());
+            return new ReceivedDateTerm(ComparisonTerm.EQ,
+                    Date.from(day.atStartOfDay(ZoneId.systemDefault()).toInstant()));
+        } catch (DateTimeParseException e) {
+            throw new MLException(400, "Ungültiges Datum (erwartet yyyy-MM-dd): " + receivedOn);
         }
     }
 
